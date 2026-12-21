@@ -1,0 +1,15 @@
+# Build outputs / native build products
+.gradle/
+build/
+app/build/
+app/src/main/jniLibs/
+native/obj/
+native/libs/
+local.properties
+
+# ROMs and save data must never be committed
+*.gb
+*.gbc
+*.rom
+*.sav
+*.rtc

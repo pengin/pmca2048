@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GBCam</string>
+    <string name="title_activity_emu">GBCam</string>
+    <string name="rom_help">SDカードのルートか GBCAM フォルダに .gb / .gbc ROM を置いてください。</string>
+    <string name="controls_help">十字: ↑↓←→ / A: 中央ボタン / B: Fn / START: AEL / SELECT: 再生 / MENU・ゴミ箱: 終了して保存</string>
+</resources>

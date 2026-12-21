@@ -1,0 +1,11 @@
+# PMCADemo の clone 先（build-demo.sh が作る）
+external/
+
+# デバッグ署名の鍵（build-demo.sh / gbcam/build-gbcam.sh が初回に作る）。公開しない
+.android/
+
+# ビルドでできるもの
+*.apk
+*.spk
+
+.DS_Store
