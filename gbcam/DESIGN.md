@@ -99,12 +99,17 @@ ROM選択 → Javaで読む（SD優先 → APK assets/game.gbc フォールバ�
 ## 5. セーブデータ
 
 - 電池RAM: ネイティブの `getSaveData()` / `setSaveData()`（`ram.sbank` の
-  コピー）で Java と受け渡し、Java が SD の `GBCAM/saves/game.sav` へ書く／読む。
+  コピー）で Java と受け渡し、Java が SD の `GBCAM/saves/<セーブ名>.sav` へ書く／読む。
   ネイティブのファイルセーブ（`.sav`）も内部savesへ並行して書かれる。
-- RTC: 内部savesの `game.rtc`（小さいテキスト）をネイティブが読み書きし、
-  Java が SD の `GBCAM/saves/game.rtc` と同期する。
+- RTC: 内部savesの `<セーブ名>.rtc`（小さいテキスト）をネイティブが読み書きし、
+  Java が SD の `GBCAM/saves/<セーブ名>.rtc` と同期する。
 - アプリ削除→再インストールのたびに内部データは消えるため、
   SD側 `GBCAM/saves/` を正として同期する設計。
+- セーブ名は ROM ごとに分ける。SD の ROM は拡張子込みのファイル名
+  （`2048.gb` → `2048.gb.sav`）、APK 同梱 ROM は `bundled-<ヘッダのタイトル>`。
+  別フォルダにある同名の ROM は、同じセーブを使う。
+- 以前の版は全 ROM が `game.sav`／`game.rtc` を共用していた。どの ROM のものか
+  判別できないため自動では引き継がない。使うときは、PC で上の名前に変更する。
 
 ## 6. 入力マッピング（仮配置・調整前提）
 

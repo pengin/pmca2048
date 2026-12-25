@@ -71,6 +71,8 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
     private Handler handler = new Handler();
     private Thread emuThread;
     private String romPath;
+    // Base name of the save files, one per ROM; set by readRomBytes() on the emu thread.
+    private volatile String saveName = null;
     private int padMask = 0;
 
     // The native core is a process-wide singleton: one session at a time.
@@ -461,7 +463,7 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
             return;
         }
         restoreSaves(internalSaveDir);
-        int rc = Native.initBytes(romData, internalSaveDir.getAbsolutePath());
+        int rc = Native.initBytes(romData, internalSaveDir.getAbsolutePath(), saveName);
         byte[] sdSave = readSdSaveBytes();
         if (sdSave != null) {
             Native.setSaveData(sdSave);
@@ -537,6 +539,8 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
                 }
             }
         }
+        if (saveName == null)
+            return; // ROM not read yet: nothing to save
         Native.save();
         // Sync saves back to SD (GBCAM/saves) so they survive app deletion/reinstall.
         // Battery RAM goes through Java memory APIs; the tiny .rtc file is copied.
@@ -544,10 +548,10 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
             File internalSaveDir = new File(getFilesDir(), "saves");
             File extSaveDir = new File(Environment.getExternalStorageDirectory(), "GBCAM/saves");
             extSaveDir.mkdirs();
-            copyIfExists(new File(internalSaveDir, "game.rtc"), new File(extSaveDir, "game.rtc"));
+            copyIfExists(new File(internalSaveDir, saveName + ".rtc"), new File(extSaveDir, saveName + ".rtc"));
             byte[] s = Native.getSaveData();
             if (s != null && s.length > 0) {
-                java.io.OutputStream out = new java.io.FileOutputStream(new File(extSaveDir, "game.sav"));
+                java.io.OutputStream out = new java.io.FileOutputStream(new File(extSaveDir, saveName + ".sav"));
                 try {
                     out.write(s);
                 } finally {
@@ -562,16 +566,34 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
     private byte[] readRomBytes() throws Exception {
         Exception sdError = null;
         try {
-            return readAllBytes(new java.io.FileInputStream(new File(romPath)));
+            File rom = new File(romPath);
+            byte[] data = readAllBytes(new java.io.FileInputStream(rom));
+            // Keep the extension: "x.gb" and "x.gbc" must not share a save.
+            saveName = rom.getName();
+            return data;
         } catch (Exception e) {
             sdError = e;
         }
         // Fallback: ROM bundled in the APK assets (build-gbcam.sh GBCAM_ROM).
         try {
-            return readAllBytes(getAssets().open("game.gbc"));
+            byte[] data = readAllBytes(getAssets().open("game.gbc"));
+            // Not the selected ROM, so do not touch the selected ROM's save.
+            saveName = "bundled-" + headerTitle(data);
+            return data;
         } catch (Exception e) {
             throw new Exception("sd: " + sdError + " | asset: " + e);
         }
+    }
+
+    /** Title from the ROM header ($134-$142), reduced to characters safe in a file name. */
+    private static String headerTitle(byte[] rom) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0x134; i < 0x143 && i < rom.length; i++) {
+            char c = (char) (rom[i] & 0xff);
+            if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-')
+                sb.append(c);
+        }
+        return sb.toString();
     }
 
     private byte[] readAllBytes(java.io.InputStream in) throws Exception {
@@ -590,7 +612,7 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
 
     private byte[] readSdSaveBytes() {
         try {
-            File f = new File(new File(Environment.getExternalStorageDirectory(), "GBCAM/saves"), "game.sav");
+            File f = new File(new File(Environment.getExternalStorageDirectory(), "GBCAM/saves"), saveName + ".sav");
             if (!f.exists() || f.length() == 0)
                 return null;
             return readAllBytes(new java.io.FileInputStream(f));
@@ -602,8 +624,8 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
     private void restoreSaves(File internalSaveDir) {
         try {
             File extSaveDir = new File(Environment.getExternalStorageDirectory(), "GBCAM/saves");
-            copyIfExists(new File(extSaveDir, "game.sav"), new File(internalSaveDir, "game.sav"));
-            copyIfExists(new File(extSaveDir, "game.rtc"), new File(internalSaveDir, "game.rtc"));
+            copyIfExists(new File(extSaveDir, saveName + ".sav"), new File(internalSaveDir, saveName + ".sav"));
+            copyIfExists(new File(extSaveDir, saveName + ".rtc"), new File(internalSaveDir, saveName + ".rtc"));
         } catch (Exception e) {
             // Non-fatal: start with fresh saves.
         }

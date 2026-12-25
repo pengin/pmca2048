@@ -488,7 +488,8 @@ JNIEXPORT jint JNICALL Java_com_pengin_gbcam_Native_init(JNIEnv *env, jclass cls
  * This is the primary path: Java reads the ROM (SD or APK asset) and
  * passes the bytes in. */
 JNIEXPORT jint JNICALL Java_com_pengin_gbcam_Native_initBytes(JNIEnv *env, jclass cls,
-                                                              jbyteArray romData, jstring saveDir)
+                                                              jbyteArray romData, jstring saveDir,
+                                                              jstring saveName)
 {
     (void)cls;
     if (initialized) {
@@ -501,9 +502,17 @@ JNIEXPORT jint JNICALL Java_com_pengin_gbcam_Native_initBytes(JNIEnv *env, jclas
     }
     const char *dir = (*env)->GetStringUTFChars(env, saveDir, NULL);
     if (!dir) return -1;
+    const char *name = (*env)->GetStringUTFChars(env, saveName, NULL);
+    if (!name) {
+        (*env)->ReleaseStringUTFChars(env, saveDir, dir);
+        return -1;
+    }
 
     setupCore(dir);
+    /* loader_init() names the save files <savedir>/<savename>.sav and .rtc */
+    rc_setvar("savename", 1, (char **)&name);
     (*env)->ReleaseStringUTFChars(env, saveDir, dir);
+    (*env)->ReleaseStringUTFChars(env, saveName, name);
 
     int len = (*env)->GetArrayLength(env, romData);
     if (len < 0x150) {

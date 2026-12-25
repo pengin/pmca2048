@@ -40,8 +40,9 @@ public class Native {
     /** Write battery RAM (.sav) and RTC state (.rtc) into the save dir. Call while emulation is paused/stopped. */
     public static native void save();
 
-    /** Load a ROM from memory bytes (primary path; no native file access). */
-    public static native int initBytes(byte[] romData, String saveDir);
+    /** Load a ROM from memory bytes (primary path; no native file access).
+     *  Saves go to saveDir/saveName.sav and saveDir/saveName.rtc. */
+    public static native int initBytes(byte[] romData, String saveDir, String saveName);
 
     /** Unload the ROM so another one can be loaded. Call after run() has returned for good. */
     public static native void close();
