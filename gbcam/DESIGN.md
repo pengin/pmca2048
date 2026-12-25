@@ -167,6 +167,8 @@ pmca-console install --apk app/build/outputs/apk/app-debug.apk
 # 5) USBを抜き、電源オフ→オンしてGBCamを起動
 ```
 
+- コアのテストは実機なしで `tests/host/run.sh /path/to/2048.gb` で動かせる（Linux、gcc と JDK が必要）。
+  ROM の切り替え、セーブの分離、一時停止、速度を確認する。GitHub Actions でも同じものを実行する。
 - ネイティブソースは `src/main/jni` ではなく `native/` に置く
   （AGP 2.2 の自動NDK検出を避け、`ndk-build` を自前制御するため）。
 - `Application.mk`: `APP_ABI=armeabi-v7a armeabi`、`APP_PLATFORM=android-10`。
