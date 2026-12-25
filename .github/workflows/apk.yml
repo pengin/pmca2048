@@ -10,6 +10,7 @@ on:
       - Dockerfile
       - .dockerignore
       - build-demo.sh
+      - gradle-build.sh
       - gbcam/**
       - "!gbcam/**.md"
       - "!gbcam/tests/**"
