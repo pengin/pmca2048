@@ -80,7 +80,8 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
     private final Object emuLock = new Object();
     private boolean resumeRequested = false;
     private boolean finishRequested = false;
-    private boolean runReturned = false;
+    private boolean running = false;   // the emu thread is inside Native.run()
+    private boolean coreReady = false; // ROM and save data are loaded
 
     private final Runnable frameTask = new Runnable() {
         public void run() {
@@ -184,6 +185,8 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
 
     @Override
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        if (!Native.loaded)
+            return;
         int rc = Native.setSurface(holder.getSurface(), fbWidth, fbHeight);
         nativeSurfaceOk = (rc == 0);
         if (!nativeSurfaceOk) {
@@ -196,7 +199,8 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
 
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
-        Native.setSurface(null, 0, 0);
+        if (Native.loaded)
+            Native.setSurface(null, 0, 0);
         nativeSurfaceOk = false;
     }
 
@@ -241,9 +245,10 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
         synchronized (emuLock) {
             finishRequested = true;
             resumeRequested = false;
+            if (Native.loaded)
+                Native.pauseEmu();
             emuLock.notifyAll();
         }
-        Native.pauseEmu();
         if (emuThread != null) {
             try {
                 emuThread.join(2000);
@@ -253,7 +258,8 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
             emuThread = null;
         }
         audioStop = true;
-        Native.stopAudioPull();
+        if (Native.loaded)
+            Native.stopAudioPull();
         if (audioThread != null) {
             try {
                 audioThread.join(2000);
@@ -262,7 +268,8 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
             }
             audioThread = null;
         }
-        Native.setAudioOutput(null);
+        if (Native.loaded)
+            Native.setAudioOutput(null);
         if (audioOutput != null) {
             audioOutput.release();
             audioOutput = null;
@@ -497,16 +504,11 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
             });
             return;
         }
+        synchronized (emuLock) {
+            coreReady = true;
+        }
         while (true) {
             synchronized (emuLock) {
-                if (finishRequested)
-                    return;
-                runReturned = false;
-            }
-            Native.run(); // returns when paused
-            synchronized (emuLock) {
-                runReturned = true;
-                emuLock.notifyAll();
                 while (!resumeRequested && !finishRequested) {
                     try {
                         emuLock.wait();
@@ -516,7 +518,15 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
                 }
                 if (finishRequested)
                     return;
-                runReturned = false;
+                // Clear the pause flag under the lock, so that a later
+                // pauseEmu() always wins even if run() has not started yet.
+                Native.resumeEmu();
+                running = true;
+            }
+            Native.run(); // returns when paused
+            synchronized (emuLock) {
+                running = false;
+                emuLock.notifyAll();
             }
         }
     }
@@ -527,20 +537,20 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
             return;
         synchronized (emuLock) {
             resumeRequested = false;
+            Native.pauseEmu();
         }
-        Native.pauseEmu();
         long deadline = System.currentTimeMillis() + 2000;
         synchronized (emuLock) {
-            while (!runReturned && System.currentTimeMillis() < deadline) {
+            while (running && System.currentTimeMillis() < deadline) {
                 try {
                     emuLock.wait(50);
                 } catch (InterruptedException e) {
                     break;
                 }
             }
+            if (!coreReady)
+                return; // still loading (or failed to load): nothing to save
         }
-        if (saveName == null)
-            return; // ROM not read yet: nothing to save
         Native.save();
         // Sync saves back to SD (GBCAM/saves) so they survive app deletion/reinstall.
         // Battery RAM goes through Java memory APIs; the tiny .rtc file is copied.
@@ -633,8 +643,6 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
 
     private void copyIfExists(File src, File dst) throws Exception {
         if (!src.exists() || src.length() == 0)
-            return;
-        if (dst.exists() && dst.length() == src.length())
             return;
         copyFile(src, dst);
     }

@@ -676,8 +676,15 @@ JNIEXPORT void JNICALL Java_com_pengin_gbcam_Native_run(JNIEnv *env, jclass cls)
     (void)cls;
     if (!initialized) return;
     emu_env = env; /* emu thread env, used by pcm_submit callbacks */
-    emu_pause(0);
+    /* Does not clear the pause flag: a pauseEmu() that arrived just before
+     * this call must still take effect. See resumeEmu(). */
     emu_run(); /* returns when paused */
+}
+
+JNIEXPORT void JNICALL Java_com_pengin_gbcam_Native_resumeEmu(JNIEnv *env, jclass cls)
+{
+    (void)env; (void)cls;
+    emu_pause(0);
 }
 
 JNIEXPORT void JNICALL Java_com_pengin_gbcam_Native_pauseEmu(JNIEnv *env, jclass cls)
