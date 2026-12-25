@@ -159,10 +159,11 @@ ROM選択 → Javaで読む（SD のファイル、または APK assets/game.gbc
 # 2) APK（pmca-build Docker: Gradle 2.14.1 / AGP 2.2.3 / SDK10）
 GBCAM_ROM=/path/to/game.gbc ./build-gbcam.sh
 
-# 3) 実機へ入れる前に旧GBCamをカメラ側で削除する
-#    （Sonyインストーラは上書きを受け付けずエラー100になる）
+# 3) 署名の鍵が前回と違うときは、旧GBCamをカメラ側で削除する
+#    （同じパッケージで鍵が違うと、上書きできずエラー100になる。
+#      鍵はリポジトリ直下の .android/ に残り、2回目からも同じものを使う）
 # 4) カメラを MTP 接続してインストール
-./pmca-console install --apk GBCam/app/build/outputs/apk/app-debug.apk
+pmca-console install --apk app/build/outputs/apk/app-debug.apk
 # 5) USBを抜き、電源オフ→オンしてGBCamを起動
 ```
 
@@ -179,7 +180,7 @@ GBCAM_ROM=/path/to/game.gbc ./build-gbcam.sh
 
 | 問題 | 回避策・状態 |
 | --- | --- |
-| 上書きインストール不可（エラー100） | 更新時は旧アプリを削除してから入れる |
+| 署名の鍵が変わると上書きインストール不可（エラー100） | `.android/` の鍵を使い続ける。鍵が変わったときは旧アプリを削除してから入れる |
 | SD上のROMを Java/native 双方で開けない（ENOENT） | Javaで読んでメモリ渡し。読めないときは一覧の「[同梱ROM]」を使う。根本原因（NTFSコピー由来かカメラ側メディア管理か）は未調査 |
 | 内部ストレージへ2MiBコピーで ENOSPC | ROMはファイルコピーせずメモリ渡し。セーブは Java 経由SD同期 |
 | 音声が出ない | 一時断念（§7）。データ経路は動作するが発音せず、Sony専用APIも本機に無い |
