@@ -27,7 +27,7 @@ if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
   echo "  docker build -t $IMAGE $ROOT" >&2
   exit 1
 fi
-docker run --rm \
+docker run --rm --platform linux/amd64 \
   -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
   -w /workspace -v "$DEMO:/workspace" \
   -v "$KEYSTORE_DIR:/root/.android" "$IMAGE" gradle assembleDebug

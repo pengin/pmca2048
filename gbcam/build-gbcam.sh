@@ -31,7 +31,7 @@ fi
 # --- native library (ndk-build inside pmca-build) ---
 echo "== ndk-build (pmca-build) =="
 mkdir -p "$JNILIBS"
-docker run --rm -w /workspace/native -v "$GBCAM:/workspace" pmca-build \
+docker run --rm --platform linux/amd64 -w /workspace/native -v "$GBCAM:/workspace" pmca-build \
   sh -c '"$ANDROID_NDK/ndk-build" -j4 \
     NDK_PROJECT_PATH=/workspace/native \
     APP_BUILD_SCRIPT=/workspace/native/Android.mk \
@@ -45,7 +45,7 @@ echo "== gradle assembleDebug (pmca-build) =="
 # (a different key makes a same-package reinstall fail with error 100).
 KEYSTORE_DIR="${PMCA_KEYSTORE_DIR:-$ROOT/.android}"   # shared with build-demo.sh; git-ignored
 mkdir -p "$KEYSTORE_DIR"
-docker run --rm -w /workspace -v "$GBCAM:/workspace" \
+docker run --rm --platform linux/amd64 -w /workspace -v "$GBCAM:/workspace" \
   -v "$KEYSTORE_DIR:/root/.android" pmca-build gradle assembleDebug
 
 APK=$(find "$GBCAM/app/build/outputs/apk" -name '*.apk' -print | head -1)
