@@ -1393,6 +1393,7 @@ InitGame:
     ld [H_SCORE+1], a
     ld [H_SCORE+2], a
     ld [H_GAMEOVER], a
+    ld [H_CONTINUING], a ; a new game can be won again
     ld hl, W_2048GRID
     ld b, 16
     call FillMemory

@@ -20,6 +20,8 @@
   タイトルのタイルマップは `gfx/title_tilemap.inc` に生成し、`2048.asm` から `INCLUDE`。
   タイトルのクレジットも変更（旧: 「Tile gfx by beware&GOMF」）。バナーの文言は
   「Try again」→「Retry」、「Continue」→「Go on」。
+- `InitGame` で `H_CONTINUING` を 0 に戻すよう変更（勝利後に続行すると、次のゲームから
+  「You win!」が出なくなる、原作からの不具合の修正）
 - `Makefile`: 古い `rgbfix` オプション（`-i XXXX -k XX`、タイトル末尾の空白）を整理
 
 ## ビルド
