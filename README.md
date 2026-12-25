@@ -31,7 +31,8 @@ pmca-console install --apk external/PMCADemo/app/build/outputs/apk/PMCADemo-debu
 ```
 
 `build-demo.sh` は PMCADemo を `external/` に取得し、`pmca-build` のコンテナの中で `gradle assembleDebug` を実行します。
-PMCADemo が使っている jcenter はもう使えないので、取得した `build.gradle` の jcenter を、別のミラーに書き換えてからビルドします。書き換えたぶん、APK の名前の末尾に `-dirty` が付きます。
+PMCADemo が使っている jcenter はもう使えないので、取得した `build.gradle` の jcenter を、別のミラーに書き換えてからビルドします。
+いつ実行しても同じものができるように、PMCADemo と OpenMemories-Framework は、動作を確かめた版に固定しています。書き換えたぶん、APK の名前の末尾に `-dirty` が付きます。
 
 ### 第 4 章: 2048.gb と GBCam を作る
 

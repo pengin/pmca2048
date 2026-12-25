@@ -105,9 +105,29 @@ public class CoreTest {
         return true;
     }
 
+    static void testSaveFiles(File dir) throws Exception {
+        System.out.println("-- save files");
+        File f = new File(dir, "x.sav");
+        File bak = new File(dir, "x.sav.BAK");
+        byte[] v1 = { 1, 1, 1 }, v2 = { 2, 2 };
+        SaveFiles.write(f, v1);
+        SaveFiles.write(f, v2);
+        check(Arrays.equals(Files.readAllBytes(f.toPath()), v2) && dir.list().length == 1,
+                "a save is replaced and nothing is left behind");
+        check(f.renameTo(bak), "simulate power loss between the two renames");
+        Files.write(new File(dir, "x.sav.TMP").toPath(), new byte[] { 9 });
+        SaveFiles.recover(f);
+        check(Arrays.equals(Files.readAllBytes(f.toPath()), v2) && !bak.exists(), "the old save is recovered");
+        SaveFiles.write(f, v1);
+        check(Arrays.equals(Files.readAllBytes(f.toPath()), v1) && dir.list().length == 1, "saving works again");
+    }
+
     public static void main(String[] args) throws Exception {
         check(Native.loaded, "library loads " + Native.loadError);
         saveDir = new File(args[1]);
+        File scratch = new File(saveDir, "files");
+        check(scratch.mkdir(), "mkdir");
+        testSaveFiles(scratch);
         byte[] romA = Files.readAllBytes(new File(args[0]).toPath());
         byte[] romB = invertPalette(romA);
         byte[] saveA = new byte[8192];

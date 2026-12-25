@@ -549,16 +549,11 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
             File internalSaveDir = new File(getFilesDir(), "saves");
             File extSaveDir = new File(Environment.getExternalStorageDirectory(), "GBCAM/saves");
             extSaveDir.mkdirs();
-            copyIfExists(new File(internalSaveDir, saveName + ".rtc"), new File(extSaveDir, saveName + ".rtc"));
             byte[] s = Native.getSaveData();
             if (s != null && s.length > 0) {
-                java.io.OutputStream out = new java.io.FileOutputStream(new File(extSaveDir, saveName + ".sav"));
-                try {
-                    out.write(s);
-                } finally {
-                    out.close();
-                }
+                SaveFiles.write(new File(extSaveDir, saveName + ".sav"), s);
             }
+            copyIfExists(new File(internalSaveDir, saveName + ".rtc"), new File(extSaveDir, saveName + ".rtc"));
         } catch (Exception e) {
             // Non-fatal: internal saves are still kept.
         }
@@ -616,6 +611,8 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
     private void restoreSaves(File internalSaveDir) {
         try {
             File extSaveDir = new File(Environment.getExternalStorageDirectory(), "GBCAM/saves");
+            SaveFiles.recover(new File(extSaveDir, saveName + ".sav"));
+            SaveFiles.recover(new File(extSaveDir, saveName + ".rtc"));
             copyIfExists(new File(extSaveDir, saveName + ".sav"), new File(internalSaveDir, saveName + ".sav"));
             copyIfExists(new File(extSaveDir, saveName + ".rtc"), new File(internalSaveDir, saveName + ".rtc"));
         } catch (Exception e) {
@@ -626,25 +623,7 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
     private void copyIfExists(File src, File dst) throws Exception {
         if (!src.exists() || src.length() == 0)
             return;
-        copyFile(src, dst);
-    }
-
-    private void copyFile(File src, File dst) throws Exception {
-        java.io.InputStream in = new java.io.FileInputStream(src);
-        try {
-            java.io.OutputStream out = new java.io.FileOutputStream(dst);
-            try {
-                byte[] buf = new byte[8192];
-                int n;
-                while ((n = in.read(buf)) > 0) {
-                    out.write(buf, 0, n);
-                }
-            } finally {
-                out.close();
-            }
-        } finally {
-            in.close();
-        }
+        SaveFiles.write(dst, readAllBytes(new java.io.FileInputStream(src)));
     }
 
     private boolean setPadBit(int bit, boolean down) {

@@ -5,25 +5,19 @@ import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioTrack;
 
-/**android.media.AudioTrack wrapper used by the native gnuboy frontend (48000Hz mono 16bit). */
+/**android.media.AudioTrack wrapper used by the native gnuboy frontend (48000Hz stereo 16bit). */
 public class AudioOutput {
     public static final int SAMPLE_RATE = 48000;
 
+    private final AudioManager audioManager;
+    private int savedVolume = -1; // user's volume while ours is in effect, else -1
     private AudioTrack track;
     public int writeCalls = 0;
     public int lastWrite = -999;
     public long totalSamples = 0;
 
     public AudioOutput(Context context) {
-        // Explicitly raise the music stream volume: on this camera the
-        // default stream volume may be zero (movie playback volume).
-        try {
-            AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
-            am.setStreamVolume(AudioManager.STREAM_MUSIC,
-                    am.getStreamMaxVolume(AudioManager.STREAM_MUSIC), 0);
-        } catch (Exception e) {
-            // ignore: fall back to the system default volume
-        }
+        audioManager = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
         int minBuf = AudioTrack.getMinBufferSize(SAMPLE_RATE,
                 AudioFormat.CHANNEL_CONFIGURATION_STEREO,
                 AudioFormat.ENCODING_PCM_16BIT);
@@ -55,7 +49,35 @@ public class AudioOutput {
         return off;
     }
 
+    /** Raise the music stream volume while playing: on this camera the
+     *  default stream volume may be zero (movie playback volume). */
+    private void raiseVolume() {
+        if (savedVolume >= 0)
+            return;
+        try {
+            int volume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC,
+                    audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC), 0);
+            savedVolume = volume;
+        } catch (Exception e) {
+            // ignore: keep the current volume
+        }
+    }
+
+    private void restoreVolume() {
+        if (savedVolume < 0)
+            return;
+        try {
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, savedVolume, 0);
+        } catch (Exception e) {
+            // ignore
+        }
+        savedVolume = -1;
+    }
+
+    /** Also gives the user's volume back until playTrack(). */
     public void pauseTrack() {
+        restoreVolume();
         try {
             track.pause();
             track.flush();
@@ -65,6 +87,7 @@ public class AudioOutput {
     }
 
     public void playTrack() {
+        raiseVolume();
         try {
             track.play();
         } catch (Exception e) {
@@ -73,6 +96,7 @@ public class AudioOutput {
     }
 
     public void release() {
+        restoreVolume();
         try {
             track.stop();
         } catch (Exception e) {
