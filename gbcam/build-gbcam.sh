@@ -10,9 +10,9 @@ ROOT=$(cd "$GBCAM/.." && pwd)   # repository root (Dockerfile, default keystore)
 JNILIBS="$GBCAM/app/src/main/jniLibs"
 
 # --- optional bundled ROM asset ---
-# Set GBCAM_ROM=/path/to/game.gbc to embed a ROM in the APK assets as a
-# fallback transport (SD-card file access from native/Java is unreliable
-# on this camera). The ROM file itself is never committed (*.gbc ignored).
+# Set GBCAM_ROM=/path/to/game.gbc to embed a ROM in the APK assets. It is
+# listed as "[同梱ROM]" in the app (SD-card file access from native/Java is
+# unreliable on this camera). The ROM file itself is never committed (*.gbc ignored).
 ASSETS="$GBCAM/app/src/main/assets"
 mkdir -p "$ASSETS"
 if [ -n "${GBCAM_ROM:-}" ]; then

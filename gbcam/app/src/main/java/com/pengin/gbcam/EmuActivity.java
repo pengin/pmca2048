@@ -32,6 +32,10 @@ import java.io.FileWriter;
  */
 public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback {
 
+    /** ROM embedded in the APK by build-gbcam.sh (GBCAM_ROM), and its "path" extra. */
+    static final String BUNDLED_ROM_ASSET = "game.gbc";
+    static final String BUNDLED_ROM_PATH = "asset:" + BUNDLED_ROM_ASSET;
+
     private ScalingBitmapView imageView;
     private SurfaceView surfaceView;
     private boolean nativeSurfaceOk = false;
@@ -448,7 +452,7 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
     }
 
     private void emuMain(String saveDir) {
-        // ROM bytes are read in Java (SD first, then the APK asset fallback)
+        // ROM bytes are read in Java (from SD or the APK asset)
         // and handed to the native core in memory. Rationale: native fopen()
         // on this camera's external storage fails with ENOENT, and the app
         // private files dir has too little space for a 2MB ROM file.
@@ -574,25 +578,16 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
     }
 
     private byte[] readRomBytes() throws Exception {
-        Exception sdError = null;
-        try {
-            File rom = new File(romPath);
-            byte[] data = readAllBytes(new java.io.FileInputStream(rom));
-            // Keep the extension: "x.gb" and "x.gbc" must not share a save.
-            saveName = rom.getName();
-            return data;
-        } catch (Exception e) {
-            sdError = e;
-        }
-        // Fallback: ROM bundled in the APK assets (build-gbcam.sh GBCAM_ROM).
-        try {
-            byte[] data = readAllBytes(getAssets().open("game.gbc"));
-            // Not the selected ROM, so do not touch the selected ROM's save.
+        if (BUNDLED_ROM_PATH.equals(romPath)) {
+            byte[] data = readAllBytes(getAssets().open(BUNDLED_ROM_ASSET));
             saveName = "bundled-" + headerTitle(data);
             return data;
-        } catch (Exception e) {
-            throw new Exception("sd: " + sdError + " | asset: " + e);
         }
+        File rom = new File(romPath);
+        byte[] data = readAllBytes(new java.io.FileInputStream(rom));
+        // Keep the extension: "x.gb" and "x.gbc" must not share a save.
+        saveName = rom.getName();
+        return data;
     }
 
     /** Title from the ROM header ($134-$142), reduced to characters safe in a file name. */
