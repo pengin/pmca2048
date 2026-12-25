@@ -27,6 +27,9 @@ public class Native {
     /** Load a ROM and reset the emulated machine. Returns 0 on success. */
     public static native int init(String romPath, String saveDir);
 
+    /** Clear a pause request. Call before run(), under the same lock as pauseEmu(). */
+    public static native void resumeEmu();
+
     /** Run emulation until pauseEmu() is called. Blocking; call on a thread. */
     public static native void run();
 
