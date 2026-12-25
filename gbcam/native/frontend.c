@@ -34,6 +34,7 @@
 #include "gb/rckeys.h"
 #include "gb/pcm.h"
 #include "gb/mem.h"
+#include "gb/rtc.h"
 
 extern void rtc_save(void);
 
@@ -390,12 +391,33 @@ JNIEXPORT void JNICALL Java_com_pengin_gbcam_Native_setAudioOutput(JNIEnv *env, 
 
 static void setupCore(const char *dir)
 {
+    static int core_setup = 0;
+
+    /* Rearm the audio ring for every session: the previous one left
+     * audio_stop_pull set, which would make pullAudio() return at once. */
+    pthread_mutex_lock(&ring_lock);
+    ring_head = ring_tail = ring_count = 0;
+    audio_stop_pull = 0;
+    pthread_mutex_unlock(&ring_lock);
+
+    if (core_setup) {
+        /* rc variables and key binds are process-wide; only the backends
+         * need another init. */
+        vid_init();
+        pcm_init();
+        return;
+    }
+    core_setup = 1;
+
     savedir_static = strdup(dir);
     rcpath_static = strdup(dir);
 
     vid_preinit();
     init_exports();
     sys_initpath("gbcam");
+    /* Zero cartridge/work RAM on load: malloc may hand back the previous
+     * ROM's freed save RAM. */
+    rc_command("set memfill 0");
 
     static char *binds[] = {
         "bind up +up", "bind down +down", "bind left +left", "bind right +right",
@@ -414,7 +436,10 @@ JNIEXPORT jint JNICALL Java_com_pengin_gbcam_Native_init(JNIEnv *env, jclass cls
                                                          jstring romPath, jstring saveDir)
 {
     (void)cls;
-    if (initialized) return 0;
+    if (initialized) {
+        snprintf(last_error, sizeof(last_error), "previous ROM is still loaded");
+        return -4;
+    }
 
     const char *rom = (*env)->GetStringUTFChars(env, romPath, NULL);
     const char *dir = (*env)->GetStringUTFChars(env, saveDir, NULL);
@@ -466,7 +491,10 @@ JNIEXPORT jint JNICALL Java_com_pengin_gbcam_Native_initBytes(JNIEnv *env, jclas
                                                               jbyteArray romData, jstring saveDir)
 {
     (void)cls;
-    if (initialized) return 0;
+    if (initialized) {
+        snprintf(last_error, sizeof(last_error), "previous ROM is still loaded");
+        return -4;
+    }
     if (!romData) {
         snprintf(last_error, sizeof(last_error), "romData is null");
         return -1;
@@ -492,13 +520,8 @@ JNIEXPORT jint JNICALL Java_com_pengin_gbcam_Native_initBytes(JNIEnv *env, jclas
              "mem rom len=%d cgb=%02x type=%02x romsz=%02x ramsz=%02x",
              len, buf[0x143], buf[0x147], buf[0x148], buf[0x149]);
 
-    pthread_mutex_lock(&ring_lock);
-    ring_head = ring_tail = ring_count = 0;
-    audio_stop_pull = 0;
-    pthread_mutex_unlock(&ring_lock);
-
     loader_set_memory_rom(buf, len);
-    int rc = loader_init("game.gbc");
+    int rc = loader_init(strdup("game.gbc")); /* freed by loader_unload */
     if (rc) {
         char detail[1024];
         snprintf(detail, sizeof(detail), "%s loader=%s",
@@ -510,6 +533,19 @@ JNIEXPORT jint JNICALL Java_com_pengin_gbcam_Native_initBytes(JNIEnv *env, jclas
     emu_reset();
     initialized = 1;
     return 0;
+}
+
+/* Unload the current ROM so that the next initBytes() can load another one.
+ * Call only after run() has returned for good. */
+JNIEXPORT void JNICALL Java_com_pengin_gbcam_Native_close(JNIEnv *env, jclass cls)
+{
+    (void)env; (void)cls;
+    initialized = 0;
+    loader_unload();
+    ram.loaded = 0;
+    memset(&rtc, 0, sizeof(rtc));
+    pad_mask = 0;
+    pad_posted = 0; /* emu_reset() clears hw.pad as well */
 }
 
 /* Battery RAM as bytes (for Java-side save/restore via SD card). */

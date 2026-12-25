@@ -73,6 +73,8 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
     private String romPath;
     private int padMask = 0;
 
+    // The native core is a process-wide singleton: one session at a time.
+    private static final Object CORE_LOCK = new Object();
     private final Object emuLock = new Object();
     private boolean resumeRequested = false;
     private boolean finishRequested = false;
@@ -280,7 +282,18 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
         final String saveDir = new File(Environment.getExternalStorageDirectory(), "GBCAM/saves").getAbsolutePath();
         emuThread = new Thread(new Runnable() {
             public void run() {
-                emuMain(saveDir);
+                // Waits here if the previous activity's session is still ending.
+                synchronized (CORE_LOCK) {
+                    synchronized (emuLock) {
+                        if (finishRequested)
+                            return;
+                    }
+                    try {
+                        emuMain(saveDir);
+                    } finally {
+                        Native.close();
+                    }
+                }
             }
         }, "gbcam-emu");
         emuThread.start();
@@ -456,13 +469,15 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
         // Audio writer thread: pulls sample chunks from the native ring
         // buffer and writes them to AudioTrack (blocking there is fine;
         // the emu thread must never block on audio).
-        audioStop = false;
+        // (audioStop is not reset here: onDestroy may already have set it.)
         audioThread = new Thread(new Runnable() {
             public void run() {
                 short[] buf = new short[1024];
                 while (!audioStop) {
                     int n = Native.pullAudio(buf);
-                    if (n > 0 && audioOutput != null) {
+                    if (n <= 0)
+                        break; // stopAudioPull() was called
+                    if (audioOutput != null) {
                         audioOutput.write(buf, n);
                     }
                 }

@@ -43,6 +43,9 @@ public class Native {
     /** Load a ROM from memory bytes (primary path; no native file access). */
     public static native int initBytes(byte[] romData, String saveDir);
 
+    /** Unload the ROM so another one can be loaded. Call after run() has returned for good. */
+    public static native void close();
+
     /** Battery RAM snapshot as bytes, or null if the cart has no battery. */
     public static native byte[] getSaveData();
 
@@ -55,7 +58,7 @@ public class Native {
     /** Register (or clear with null) the Java AudioOutput used by pcm_submit. */
     public static native void setAudioOutput(Object output);
 
-    /** Audio writer thread entry: block until samples available, copy into out, return count. */
+    /** Audio writer thread entry: block until samples available, copy into out, return count (0 = stopped). */
     public static native int pullAudio(short[] out);
 
     /** Wake a blocked pullAudio (shutdown). */
