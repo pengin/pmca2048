@@ -69,6 +69,7 @@ static pthread_mutex_t frame_lock = PTHREAD_MUTEX_INITIALIZER;
  * display refresh without any sleep/spin. Falls back to Java copyFrame
  * when no window is set. */
 static ANativeWindow *win = NULL;
+static int win_presented = 0; /* last present reached the window (emu thread only) */
 static pthread_mutex_t win_lock = PTHREAD_MUTEX_INITIALIZER;
 static void *win_cleared_ptrs[8];
 static int win_cleared_next = 0;
@@ -166,15 +167,20 @@ void vid_end(void)
         return;
 
     pthread_mutex_lock(&win_lock);
+    win_presented = 0;
     if (win) {
         ANativeWindow_Buffer buffer;
         if (ANativeWindow_lock(win, &buffer, 0) == 0) {
             render_to_buffer(&buffer);
             ANativeWindow_unlockAndPost(win);
+            win_presented = 1;
         }
     }
     pthread_mutex_unlock(&win_lock);
 }
+
+/* emu_run() sleeps between frames only when this returns 0. */
+int vid_paced(void) { return win_presented; }
 
 /* ---------------- input: pad bitmask from Java ---------------- */
 /* bit: 1=UP 2=DOWN 4=LEFT 8=RIGHT 16=A 32=B 64=SELECT 128=START */
@@ -230,11 +236,10 @@ void kb_poll(void) {}
 
 /* ---------------- sound: gnuboy pcm (unsigned 8-bit) -> Java AudioTrack ----------------
  * gnuboy mixes into pcm.buf as unsigned 8-bit samples (mono when
- * pcm.stereo=0). When a Java AudioOutput is registered we convert each
- * chunk to 16-bit and hand it to AudioTrack.write() (called back via JNI
- * on this emu thread), and return 1 so emu_run relies on the audio
- * device for pacing instead of sys_sleep. Without an AudioOutput we
- * keep the old silent behaviour: return 0 and emu_run sleeps to ~60fps. */
+ * pcm.stereo=0). When a Java AudioOutput is registered, pcm_submit()
+ * converts each chunk to 16-bit and puts it into the ring buffer below.
+ * Without an AudioOutput the samples are discarded. Audio never paces the
+ * emulation; see pace() in gb/emu.c. */
 struct pcm pcm;
 static byte pcm_buf[4096];
 
@@ -250,7 +255,7 @@ static int audio_write_errors = 0;
 /* Ring buffer between emu thread (pcm_submit) and the Java audio writer
  * thread (pullAudio -> AudioTrack.write). Blocking AudioTrack writes on
  * the emu thread cost ~100ms/frame on this camera, so the emu thread
- * only copies into the ring (dropping overflow) and sleep-paces itself;
+ * only copies into the ring (dropping overflow);
  * the writer thread absorbs AudioTrack blocking. */
 #define RING_SAMPLES 16384
 static jshort ring_buf[RING_SAMPLES];
@@ -279,7 +284,7 @@ int pcm_submit(void)
 {
     /* Emu thread: copy into ring buffer only (never block on AudioTrack).
      * Overflow samples are dropped (audio glitch) instead of stalling
-     * emulation. Always return 0 so emu_run sleep-paces to framelen. */
+     * emulation. The return value is unused. */
     int n = pcm.pos;
     pcm.pos = 0;
     if (!audio_ready || n <= 0)
