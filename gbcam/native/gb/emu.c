@@ -71,7 +71,8 @@ void emu_step()
 /* This mess needs to be moved to another module; it's just here to
  * make things work in the mean time. */
 
-void *sys_timer();
+void sys_sleep(int us);
+int vid_paced(void); /* frontend.c: nonzero if presenting frames blocks */
 
 /* GBCam profiling: accumulated microseconds per subsystem (emu thread only). */
 #include <sys/time.h>
@@ -99,11 +100,37 @@ void emu_get_profile(long long *core_us, long long *sound_us, long long *pcm_us,
 	*last_delay_us = prof_last_delay_us;
 }
 
+/* GBCam pacing. While frames go to the native window, locking its buffer
+ * blocks and keeps the speed, so nothing is done here (sleeping on top of it
+ * hurt: sys_sleep overslept ~10x on this kernel, 123ms for a ~12ms request,
+ * and a spin-wait starved other threads). Without a window (Java bitmap
+ * fallback) nothing blocks, so sleep until an absolute deadline: an overslept
+ * frame is made up by running the next ones without sleeping. */
+static void pace(long long *deadline)
+{
+	long long now = prof_now_us(), delay;
+
+	if (vid_paced())
+	{
+		*deadline = now;
+		return;
+	}
+	*deadline += framelen;
+	delay = *deadline - now;
+	if (delay < -500000 || delay > 500000) /* too far behind, or clock changed */
+	{
+		*deadline = now;
+		return;
+	}
+	if (delay <= 0) return;
+	sys_sleep((int)delay);
+	prof_sleep_us += prof_now_us() - now;
+	prof_last_delay_us = delay;
+}
+
 void emu_run()
 {
-	void *timer = sys_timer();
-	int delay;
-	long long t0, t1;
+	long long t0, t1, deadline = prof_now_us();
 
 	vid_begin();
 	lcd_begin();
@@ -123,19 +150,10 @@ void emu_run()
 		t1 = prof_now_us();
 		prof_sound_us += t1 - t0;
 		t0 = prof_now_us();
-		{
-			int submitted = pcm_submit();
-			t1 = prof_now_us();
-			prof_pcm_us += t1 - t0;
-			/* GBCam pacing: none (uncapped). sys_sleep overslept ~10x on
-			 * this kernel (measured slp 123ms for a ~12ms request), and
-			 * the spin-wait replacement starved other threads (core time
-			 * inflated to ~120ms, ~1fps). Run as fast as the core allows;
-			 * audio ring overflow drops samples instead of blocking. */
-			(void)submitted;
-			(void)delay;
-			(void)timer;
-		}
+		pcm_submit();
+		t1 = prof_now_us();
+		prof_pcm_us += t1 - t0;
+		pace(&deadline);
 		doevents();
 		if (paused) return;
 		vid_begin();

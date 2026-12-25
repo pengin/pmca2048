@@ -11,9 +11,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 import com.github.ma1co.openmemories.framework.DisplayManager;
 
-import java.io.BufferedWriter;
 import java.io.File;
-import java.io.FileWriter;
 
 /**
  * Runs the gnuboy core on a thread and blits frames into a Bitmap.
@@ -71,7 +69,8 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
     private int[] pixels = new int[640 * 576];
     private Thread audioThread;
     private volatile boolean audioStop = false;
-    private BufferedWriter logWriter = null;
+    private static final long LOG_MAX_BYTES = 512 * 1024;
+    private volatile LogFile log = null;
     private Handler handler = new Handler();
     private Thread emuThread;
     private String romPath;
@@ -386,8 +385,7 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
     private void openLog() {
         try {
             File dir = new File(Environment.getExternalStorageDirectory(), "GBCAM");
-            dir.mkdirs();
-            logWriter = new BufferedWriter(new FileWriter(new File(dir, "LOG.TXT"), true));
+            log = new LogFile(new File(dir, "LOG.TXT"), LOG_MAX_BYTES);
             writeLog("start rom=" + romPath + " nativeLoaded=" + Native.loaded);
             String[] probe = {
                 "com.sony.scalar.media.AudioTrack",
@@ -424,31 +422,20 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
                 writeLog("sonyAudioProbe failed: " + t + " cause=" + (cause != null ? cause : "-"));
             }
         } catch (Exception e) {
-            logWriter = null;
+            // ignore: diagnostics only
         }
     }
 
     private void writeLog(String s) {
-        if (logWriter == null)
-            return;
-        try {
-            logWriter.write(s);
-            logWriter.newLine();
-            logWriter.flush();
-        } catch (Exception e) {
-            // ignore: logging must never break emulation (overlay still works)
-        }
+        LogFile l = log;
+        if (l != null)
+            l.write(s);
     }
 
     private void closeLog() {
-        if (logWriter != null) {
-            try {
-                logWriter.close();
-            } catch (Exception e) {
-                // ignore
-            }
-            logWriter = null;
-        }
+        if (log != null)
+            log.close();
+        log = null;
     }
 
     private void emuMain(String saveDir) {
