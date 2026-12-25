@@ -26,7 +26,8 @@ SRCS=$(sed -n '/^LOCAL_SRC_FILES/,/^LOCAL_LDLIBS/p' "$NATIVE/Android.mk" | grep 
 (cd "$NATIVE" && gcc $CFLAGS -I"$HERE/include" -I"$JDK/include" -I"$JDK/include/linux" -I. \
   -o "$OUT/libgbcam.so" $SRCS -lpthread)
 javac -encoding UTF-8 -d "$OUT/classes" \
-  "$GBCAM/app/src/main/java/com/pengin/gbcam/Native.java" "$HERE/CoreTest.java"
+  "$GBCAM/app/src/main/java/com/pengin/gbcam/Native.java" \
+  "$GBCAM/app/src/main/java/com/pengin/gbcam/SaveFiles.java" "$HERE/CoreTest.java"
 
 # The JVM uses SIGSEGV itself, and never frees everything at exit.
 LC_ALL=C.UTF-8 LD_PRELOAD=$PRELOAD ASAN_OPTIONS=handle_segv=0:detect_leaks=0 \

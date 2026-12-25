@@ -1,6 +1,6 @@
 name: APK
 
-# Follows the README: docker build, then build-gbcam.sh. The image is close to
+# Follows the README: docker build, build-demo.sh, then build-gbcam.sh. The image is close to
 # 6 GB, so this runs only when something that affects the APK changes, and once
 # a month to notice dependencies that have disappeared from their servers.
 on:
@@ -9,6 +9,8 @@ on:
     paths: &paths
       - Dockerfile
       - .dockerignore
+      - build-demo.sh
+      - gradle-build.sh
       - gbcam/**
       - "!gbcam/**.md"
       - "!gbcam/tests/**"
@@ -28,14 +30,17 @@ concurrency:
 
 jobs:
   apk:
-    name: GBCam APK
+    name: APKs
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
       - run: docker build -t pmca-build .
+      - run: ./build-demo.sh
+      - name: Check the PMCADemo APK
+        run: ls -l external/PMCADemo/app/build/outputs/apk/PMCADemo-debug-*.apk
       - run: ./gbcam/build-gbcam.sh
-      - name: Check the APK
+      - name: Check the GBCam APK
         run: |
           apk=gbcam/app/build/outputs/apk/app-debug.apk
           unzip -l "$apk" | tee contents.txt

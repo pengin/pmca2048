@@ -11,6 +11,7 @@
 |---|---|---|
 | `Dockerfile` | ビルド環境 `pmca-build`（JDK 8、Android SDK platform 10、build-tools 25.0.2、Gradle 2.14.1、NDK r10e） | 第 3 章・第 4 章 |
 | `build-demo.sh` | [ma1co/PMCADemo](https://github.com/ma1co/PMCADemo) を取得して、APK を作る | 第 3 章 |
+| `gradle-build.sh` | 上と下のビルドスクリプトから呼ばれる、Gradle の実行部分（直接は使わない） | − |
 | `gbcam/` | GBCam（gnuboy を組み込んだ、カメラ上で動く Game Boy エミュレータ）と、そのビルドスクリプト | 第 4 章 |
 | `rom/2048-gb/` | 2048-gb（Sanqui 氏の移植）を RGBDS 1.0.x 向けに直し、絵を描き直した改変版 | 第 4 章 |
 
@@ -31,7 +32,11 @@ pmca-console install --apk external/PMCADemo/app/build/outputs/apk/PMCADemo-debu
 ```
 
 `build-demo.sh` は PMCADemo を `external/` に取得し、`pmca-build` のコンテナの中で `gradle assembleDebug` を実行します。
-PMCADemo が使っている jcenter はもう使えないので、取得した `build.gradle` の jcenter を、別のミラーに書き換えてからビルドします。書き換えたぶん、APK の名前の末尾に `-dirty` が付きます。
+PMCADemo が使っている jcenter はもう使えないので、取得した `build.gradle` の jcenter を、別のミラーに書き換えてからビルドします。
+いつ実行しても同じものができるように、PMCADemo と OpenMemories-Framework は、動作を確かめた版に固定しています。書き換えたぶん、APK の名前の末尾に `-dirty` が付きます。
+
+ダウンロードしたライブラリは、Docker のボリューム `pmca-gradle` に残し、2 回目からはそれを使います。
+ミラーの一時的なエラーで取得に失敗したときは、自動で 3 回までやり直します。それでも失敗したら、時間をおいて同じコマンドを実行してください。
 
 ### 第 4 章: 2048.gb と GBCam を作る
 
@@ -66,6 +71,6 @@ APK に ROM を同梱したいときは、`GBCAM_ROM=/path/to/2048.gb ./build-gb
 | `gbcam/` | GPLv2（gnuboy を含むため。`gbcam/LICENSE`）。PMCADemo 由来のクラスは MIT、`native/xz/` は public domain。詳しくは `gbcam/NOTICE.md` |
 | `rom/2048-gb/` のコード | zlib License（`rom/2048-gb/LICENSE`）。改変点は `rom/2048-gb/MODIFIED.md` |
 | `rom/2048-gb/gfx/` の絵と `make_gfx.py` | CC0 1.0（`rom/2048-gb/gfx/LICENSE-CC0.txt`） |
-| `Dockerfile`、`build-demo.sh` | MIT License（`LICENSE`） |
+| `Dockerfile`、`build-demo.sh`、`gradle-build.sh` | MIT License（`LICENSE`） |
 
 本書の内容および筆者は、ソニーグループ株式会社およびその関連会社と一切関係ありません。
