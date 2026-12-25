@@ -83,13 +83,15 @@ Sony ILCE-7R（Android 2.3.7 / API 10）上で Game Boy / Game Boy Color の ROM
 そのため現行方式は **全て Java で読み、バイト列でネイティブへ渡す**:
 
 ```
-ROM選択 → Javaで読む（SD優先 → APK assets/game.gbc フォールバック）
+ROM選択 → Javaで読む（SD のファイル、または APK assets/game.gbc）
        → byte[] → Native.initBytes()
        → Cで malloc コピー → loader_set_memory_rom()
        → loader_init("game.gbc") → emu_reset() → emu_run()
 ```
 
 - `gb/loader.c` にメモリROM経路を追加（`rom_load` の冒頭分岐のみ変更）。
+- 同梱ROMは一覧の先頭に「[同梱ROM]」として出す。SD から読めないときは
+  エラーを表示し、同梱ROMへ自動では切り替えない（別のゲームが始まるため）。
 - APK同梱ROMは任意（`GBCAM_ROM=/path/to/file.gbc ./build-gbcam.sh`）。
   ROM実体・assets・`.so`・APKは `.gitignore` 済みでリポジトリには入れない。
 - SD ROM探索（`MainActivity.collect`）は「そのディレクトリのファイルを
@@ -176,7 +178,7 @@ GBCAM_ROM=/path/to/game.gbc ./build-gbcam.sh
 | 問題 | 回避策・状態 |
 | --- | --- |
 | 上書きインストール不可（エラー100） | 更新時は旧アプリを削除してから入れる |
-| SD上のROMを Java/native 双方で開けない（ENOENT） | Javaで読んでメモリ渡し＋assetsフォールバック。根本原因（NTFSコピー由来かカメラ側メディア管理か）は未調査 |
+| SD上のROMを Java/native 双方で開けない（ENOENT） | Javaで読んでメモリ渡し。読めないときは一覧の「[同梱ROM]」を使う。根本原因（NTFSコピー由来かカメラ側メディア管理か）は未調査 |
 | 内部ストレージへ2MiBコピーで ENOSPC | ROMはファイルコピーせずメモリ渡し。セーブは Java 経由SD同期 |
 | 音声が出ない | 一時断念（§7）。データ経路は動作するが発音せず、Sony専用APIも本機に無い |
 | フレームレートが低い（初期） | 解決。emu側60fpsを実機確認（表示は30Hzサンプリング）。内訳は§10参照 |

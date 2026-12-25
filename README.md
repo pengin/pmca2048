@@ -45,6 +45,7 @@ pmca-console install --apk app/build/outputs/apk/app-debug.apk
 
 `2048.gb` は SD カードのルートか `GBCAM/` フォルダに置きます。
 APK に ROM を同梱したいときは、`GBCAM_ROM=/path/to/2048.gb ./build-gbcam.sh` のように指定します。
+同梱した ROM は、アプリの一覧の先頭に「[同梱ROM]」と表示されます。SD カードの ROM が読めないときは、こちらを使ってください。
 
 ### 署名の鍵について
 

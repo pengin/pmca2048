@@ -12,13 +12,14 @@ import android.widget.TextView;
 import java.io.File;
 import java.util.ArrayList;
 
-/** ROM picker: lists .gb/.gbc files on the SD card. Also shows storage diagnostics. */
+/** ROM picker: lists the bundled ROM (if any) and .gb/.gbc files on the SD card. Also shows storage diagnostics. */
 public class MainActivity extends BaseActivity implements AdapterView.OnItemClickListener {
 
     private ListView listView;
     private TextView emptyView;
     private TextView debugView;
     private ArrayList<File> romFiles = new ArrayList<File>();
+    private boolean hasBundledRom = false; // listed first when present
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -41,6 +42,10 @@ public class MainActivity extends BaseActivity implements AdapterView.OnItemClic
         romFiles.clear();
         ArrayList<String> names = new ArrayList<String>();
 
+        hasBundledRom = isRomBundled();
+        if (hasBundledRom)
+            names.add(getString(R.string.bundled_rom));
+
         File ext = Environment.getExternalStorageDirectory();
         collect(ext, names, 3, new int[] { 0 });
 
@@ -56,6 +61,16 @@ public class MainActivity extends BaseActivity implements AdapterView.OnItemClic
 
         listView.setAdapter(new ArrayAdapter<String>(this, R.layout.rom_list_item, names));
         debugView.setText(buildDebugText(ext));
+    }
+
+    /** True if build-gbcam.sh put a ROM into the APK (GBCAM_ROM). */
+    private boolean isRomBundled() {
+        try {
+            getAssets().open(EmuActivity.BUNDLED_ROM_ASSET).close();
+            return true;
+        } catch (java.io.IOException e) {
+            return false;
+        }
     }
 
     private String buildDebugText(File ext) {
@@ -141,10 +156,17 @@ public class MainActivity extends BaseActivity implements AdapterView.OnItemClic
 
     @Override
     public void onItemClick(AdapterView<?> adapterView, View view, int position, long id) {
-        if (position < 0 || position >= romFiles.size())
-            return;
+        String path;
+        if (hasBundledRom && position == 0) {
+            path = EmuActivity.BUNDLED_ROM_PATH;
+        } else {
+            int i = hasBundledRom ? position - 1 : position;
+            if (i < 0 || i >= romFiles.size())
+                return;
+            path = romFiles.get(i).getAbsolutePath();
+        }
         Intent intent = new Intent(this, EmuActivity.class);
-        intent.putExtra("path", romFiles.get(position).getAbsolutePath());
+        intent.putExtra("path", path);
         startActivity(intent);
     }
 }
