@@ -11,9 +11,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 import com.github.ma1co.openmemories.framework.DisplayManager;
 
-import java.io.BufferedWriter;
 import java.io.File;
-import java.io.FileWriter;
 
 /**
  * Runs the gnuboy core on a thread and blits frames into a Bitmap.
@@ -31,6 +29,10 @@ import java.io.FileWriter;
  * so the .sav/.rtc write never races the emulation thread.
  */
 public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback {
+
+    /** ROM embedded in the APK by build-gbcam.sh (GBCAM_ROM), and its "path" extra. */
+    static final String BUNDLED_ROM_ASSET = "game.gbc";
+    static final String BUNDLED_ROM_PATH = "asset:" + BUNDLED_ROM_ASSET;
 
     private ScalingBitmapView imageView;
     private SurfaceView surfaceView;
@@ -67,16 +69,22 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
     private int[] pixels = new int[640 * 576];
     private Thread audioThread;
     private volatile boolean audioStop = false;
-    private BufferedWriter logWriter = null;
+    private static final long LOG_MAX_BYTES = 512 * 1024;
+    private volatile LogFile log = null;
     private Handler handler = new Handler();
     private Thread emuThread;
     private String romPath;
+    // Base name of the save files, one per ROM; set by readRomBytes() on the emu thread.
+    private volatile String saveName = null;
     private int padMask = 0;
 
+    // The native core is a process-wide singleton: one session at a time.
+    private static final Object CORE_LOCK = new Object();
     private final Object emuLock = new Object();
     private boolean resumeRequested = false;
     private boolean finishRequested = false;
-    private boolean runReturned = false;
+    private boolean running = false;   // the emu thread is inside Native.run()
+    private boolean coreReady = false; // ROM and save data are loaded
 
     private final Runnable frameTask = new Runnable() {
         public void run() {
@@ -180,6 +188,8 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
 
     @Override
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        if (!Native.loaded)
+            return;
         int rc = Native.setSurface(holder.getSurface(), fbWidth, fbHeight);
         nativeSurfaceOk = (rc == 0);
         if (!nativeSurfaceOk) {
@@ -192,7 +202,8 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
 
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
-        Native.setSurface(null, 0, 0);
+        if (Native.loaded)
+            Native.setSurface(null, 0, 0);
         nativeSurfaceOk = false;
     }
 
@@ -237,9 +248,10 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
         synchronized (emuLock) {
             finishRequested = true;
             resumeRequested = false;
+            if (Native.loaded)
+                Native.pauseEmu();
             emuLock.notifyAll();
         }
-        Native.pauseEmu();
         if (emuThread != null) {
             try {
                 emuThread.join(2000);
@@ -249,7 +261,8 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
             emuThread = null;
         }
         audioStop = true;
-        Native.stopAudioPull();
+        if (Native.loaded)
+            Native.stopAudioPull();
         if (audioThread != null) {
             try {
                 audioThread.join(2000);
@@ -258,7 +271,8 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
             }
             audioThread = null;
         }
-        Native.setAudioOutput(null);
+        if (Native.loaded)
+            Native.setAudioOutput(null);
         if (audioOutput != null) {
             audioOutput.release();
             audioOutput = null;
@@ -280,7 +294,18 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
         final String saveDir = new File(Environment.getExternalStorageDirectory(), "GBCAM/saves").getAbsolutePath();
         emuThread = new Thread(new Runnable() {
             public void run() {
-                emuMain(saveDir);
+                // Waits here if the previous activity's session is still ending.
+                synchronized (CORE_LOCK) {
+                    synchronized (emuLock) {
+                        if (finishRequested)
+                            return;
+                    }
+                    try {
+                        emuMain(saveDir);
+                    } finally {
+                        Native.close();
+                    }
+                }
             }
         }, "gbcam-emu");
         emuThread.start();
@@ -360,8 +385,7 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
     private void openLog() {
         try {
             File dir = new File(Environment.getExternalStorageDirectory(), "GBCAM");
-            dir.mkdirs();
-            logWriter = new BufferedWriter(new FileWriter(new File(dir, "LOG.TXT"), true));
+            log = new LogFile(new File(dir, "LOG.TXT"), LOG_MAX_BYTES);
             writeLog("start rom=" + romPath + " nativeLoaded=" + Native.loaded);
             String[] probe = {
                 "com.sony.scalar.media.AudioTrack",
@@ -398,35 +422,24 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
                 writeLog("sonyAudioProbe failed: " + t + " cause=" + (cause != null ? cause : "-"));
             }
         } catch (Exception e) {
-            logWriter = null;
+            // ignore: diagnostics only
         }
     }
 
     private void writeLog(String s) {
-        if (logWriter == null)
-            return;
-        try {
-            logWriter.write(s);
-            logWriter.newLine();
-            logWriter.flush();
-        } catch (Exception e) {
-            // ignore: logging must never break emulation (overlay still works)
-        }
+        LogFile l = log;
+        if (l != null)
+            l.write(s);
     }
 
     private void closeLog() {
-        if (logWriter != null) {
-            try {
-                logWriter.close();
-            } catch (Exception e) {
-                // ignore
-            }
-            logWriter = null;
-        }
+        if (log != null)
+            log.close();
+        log = null;
     }
 
     private void emuMain(String saveDir) {
-        // ROM bytes are read in Java (SD first, then the APK asset fallback)
+        // ROM bytes are read in Java (from SD or the APK asset)
         // and handed to the native core in memory. Rationale: native fopen()
         // on this camera's external storage fails with ENOENT, and the app
         // private files dir has too little space for a 2MB ROM file.
@@ -448,7 +461,7 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
             return;
         }
         restoreSaves(internalSaveDir);
-        int rc = Native.initBytes(romData, internalSaveDir.getAbsolutePath());
+        int rc = Native.initBytes(romData, internalSaveDir.getAbsolutePath(), saveName);
         byte[] sdSave = readSdSaveBytes();
         if (sdSave != null) {
             Native.setSaveData(sdSave);
@@ -456,13 +469,15 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
         // Audio writer thread: pulls sample chunks from the native ring
         // buffer and writes them to AudioTrack (blocking there is fine;
         // the emu thread must never block on audio).
-        audioStop = false;
+        // (audioStop is not reset here: onDestroy may already have set it.)
         audioThread = new Thread(new Runnable() {
             public void run() {
                 short[] buf = new short[1024];
                 while (!audioStop) {
                     int n = Native.pullAudio(buf);
-                    if (n > 0 && audioOutput != null) {
+                    if (n <= 0)
+                        break; // stopAudioPull() was called
+                    if (audioOutput != null) {
                         audioOutput.write(buf, n);
                     }
                 }
@@ -480,16 +495,11 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
             });
             return;
         }
+        synchronized (emuLock) {
+            coreReady = true;
+        }
         while (true) {
             synchronized (emuLock) {
-                if (finishRequested)
-                    return;
-                runReturned = false;
-            }
-            Native.run(); // returns when paused
-            synchronized (emuLock) {
-                runReturned = true;
-                emuLock.notifyAll();
                 while (!resumeRequested && !finishRequested) {
                     try {
                         emuLock.wait();
@@ -499,7 +509,15 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
                 }
                 if (finishRequested)
                     return;
-                runReturned = false;
+                // Clear the pause flag under the lock, so that a later
+                // pauseEmu() always wins even if run() has not started yet.
+                Native.resumeEmu();
+                running = true;
+            }
+            Native.run(); // returns when paused
+            synchronized (emuLock) {
+                running = false;
+                emuLock.notifyAll();
             }
         }
     }
@@ -510,17 +528,19 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
             return;
         synchronized (emuLock) {
             resumeRequested = false;
+            Native.pauseEmu();
         }
-        Native.pauseEmu();
         long deadline = System.currentTimeMillis() + 2000;
         synchronized (emuLock) {
-            while (!runReturned && System.currentTimeMillis() < deadline) {
+            while (running && System.currentTimeMillis() < deadline) {
                 try {
                     emuLock.wait(50);
                 } catch (InterruptedException e) {
                     break;
                 }
             }
+            if (!coreReady)
+                return; // still loading (or failed to load): nothing to save
         }
         Native.save();
         // Sync saves back to SD (GBCAM/saves) so they survive app deletion/reinstall.
@@ -529,34 +549,38 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
             File internalSaveDir = new File(getFilesDir(), "saves");
             File extSaveDir = new File(Environment.getExternalStorageDirectory(), "GBCAM/saves");
             extSaveDir.mkdirs();
-            copyIfExists(new File(internalSaveDir, "game.rtc"), new File(extSaveDir, "game.rtc"));
             byte[] s = Native.getSaveData();
             if (s != null && s.length > 0) {
-                java.io.OutputStream out = new java.io.FileOutputStream(new File(extSaveDir, "game.sav"));
-                try {
-                    out.write(s);
-                } finally {
-                    out.close();
-                }
+                SaveFiles.write(new File(extSaveDir, saveName + ".sav"), s);
             }
+            copyIfExists(new File(internalSaveDir, saveName + ".rtc"), new File(extSaveDir, saveName + ".rtc"));
         } catch (Exception e) {
             // Non-fatal: internal saves are still kept.
         }
     }
 
     private byte[] readRomBytes() throws Exception {
-        Exception sdError = null;
-        try {
-            return readAllBytes(new java.io.FileInputStream(new File(romPath)));
-        } catch (Exception e) {
-            sdError = e;
+        if (BUNDLED_ROM_PATH.equals(romPath)) {
+            byte[] data = readAllBytes(getAssets().open(BUNDLED_ROM_ASSET));
+            saveName = "bundled-" + headerTitle(data);
+            return data;
         }
-        // Fallback: ROM bundled in the APK assets (build-gbcam.sh GBCAM_ROM).
-        try {
-            return readAllBytes(getAssets().open("game.gbc"));
-        } catch (Exception e) {
-            throw new Exception("sd: " + sdError + " | asset: " + e);
+        File rom = new File(romPath);
+        byte[] data = readAllBytes(new java.io.FileInputStream(rom));
+        // Keep the extension: "x.gb" and "x.gbc" must not share a save.
+        saveName = rom.getName();
+        return data;
+    }
+
+    /** Title from the ROM header ($134-$142), reduced to characters safe in a file name. */
+    private static String headerTitle(byte[] rom) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0x134; i < 0x143 && i < rom.length; i++) {
+            char c = (char) (rom[i] & 0xff);
+            if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-')
+                sb.append(c);
         }
+        return sb.toString();
     }
 
     private byte[] readAllBytes(java.io.InputStream in) throws Exception {
@@ -575,7 +599,7 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
 
     private byte[] readSdSaveBytes() {
         try {
-            File f = new File(new File(Environment.getExternalStorageDirectory(), "GBCAM/saves"), "game.sav");
+            File f = new File(new File(Environment.getExternalStorageDirectory(), "GBCAM/saves"), saveName + ".sav");
             if (!f.exists() || f.length() == 0)
                 return null;
             return readAllBytes(new java.io.FileInputStream(f));
@@ -587,8 +611,10 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
     private void restoreSaves(File internalSaveDir) {
         try {
             File extSaveDir = new File(Environment.getExternalStorageDirectory(), "GBCAM/saves");
-            copyIfExists(new File(extSaveDir, "game.sav"), new File(internalSaveDir, "game.sav"));
-            copyIfExists(new File(extSaveDir, "game.rtc"), new File(internalSaveDir, "game.rtc"));
+            SaveFiles.recover(new File(extSaveDir, saveName + ".sav"));
+            SaveFiles.recover(new File(extSaveDir, saveName + ".rtc"));
+            copyIfExists(new File(extSaveDir, saveName + ".sav"), new File(internalSaveDir, saveName + ".sav"));
+            copyIfExists(new File(extSaveDir, saveName + ".rtc"), new File(internalSaveDir, saveName + ".rtc"));
         } catch (Exception e) {
             // Non-fatal: start with fresh saves.
         }
@@ -597,27 +623,7 @@ public class EmuActivity extends BaseActivity implements SurfaceHolder.Callback 
     private void copyIfExists(File src, File dst) throws Exception {
         if (!src.exists() || src.length() == 0)
             return;
-        if (dst.exists() && dst.length() == src.length())
-            return;
-        copyFile(src, dst);
-    }
-
-    private void copyFile(File src, File dst) throws Exception {
-        java.io.InputStream in = new java.io.FileInputStream(src);
-        try {
-            java.io.OutputStream out = new java.io.FileOutputStream(dst);
-            try {
-                byte[] buf = new byte[8192];
-                int n;
-                while ((n = in.read(buf)) > 0) {
-                    out.write(buf, 0, n);
-                }
-            } finally {
-                out.close();
-            }
-        } finally {
-            in.close();
-        }
+        SaveFiles.write(dst, readAllBytes(new java.io.FileInputStream(src)));
     }
 
     private boolean setPadBit(int bit, boolean down) {

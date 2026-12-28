@@ -27,6 +27,9 @@ public class Native {
     /** Load a ROM and reset the emulated machine. Returns 0 on success. */
     public static native int init(String romPath, String saveDir);
 
+    /** Clear a pause request. Call before run(), under the same lock as pauseEmu(). */
+    public static native void resumeEmu();
+
     /** Run emulation until pauseEmu() is called. Blocking; call on a thread. */
     public static native void run();
 
@@ -40,8 +43,12 @@ public class Native {
     /** Write battery RAM (.sav) and RTC state (.rtc) into the save dir. Call while emulation is paused/stopped. */
     public static native void save();
 
-    /** Load a ROM from memory bytes (primary path; no native file access). */
-    public static native int initBytes(byte[] romData, String saveDir);
+    /** Load a ROM from memory bytes (primary path; no native file access).
+     *  Saves go to saveDir/saveName.sav and saveDir/saveName.rtc. */
+    public static native int initBytes(byte[] romData, String saveDir, String saveName);
+
+    /** Unload the ROM so another one can be loaded. Call after run() has returned for good. */
+    public static native void close();
 
     /** Battery RAM snapshot as bytes, or null if the cart has no battery. */
     public static native byte[] getSaveData();
@@ -55,7 +62,7 @@ public class Native {
     /** Register (or clear with null) the Java AudioOutput used by pcm_submit. */
     public static native void setAudioOutput(Object output);
 
-    /** Audio writer thread entry: block until samples available, copy into out, return count. */
+    /** Audio writer thread entry: block until samples available, copy into out, return count (0 = stopped). */
     public static native int pullAudio(short[] out);
 
     /** Wake a blocked pullAudio (shutdown). */

@@ -1,0 +1,59 @@
+name: APK
+
+# Follows the README: docker build, build-demo.sh, then build-gbcam.sh. The image is close to
+# 6 GB, so this runs only when something that affects the APK changes, and once
+# a month to notice dependencies that have disappeared from their servers.
+on:
+  push:
+    branches: [main, staging]
+    paths: &paths
+      - Dockerfile
+      - .dockerignore
+      - build-demo.sh
+      - gradle-build.sh
+      - gbcam/**
+      - "!gbcam/**.md"
+      - "!gbcam/tests/**"
+      - .github/workflows/apk.yml
+  pull_request:
+    paths: *paths
+  schedule:
+    - cron: "17 20 3 * *" # 4th of each month, 05:17 JST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: APKs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -t pmca-build .
+      - run: ./build-demo.sh
+      - name: Check the PMCADemo APK
+        run: ls -l external/PMCADemo/app/build/outputs/apk/PMCADemo-debug-*.apk
+      - run: ./gbcam/build-gbcam.sh
+      - name: Check the GBCam APK
+        run: |
+          apk=gbcam/app/build/outputs/apk/app-debug.apk
+          unzip -l "$apk" | tee contents.txt
+          for f in classes.dex lib/armeabi-v7a/libgbcam.so lib/armeabi/libgbcam.so; do
+            grep -q " $f\$" contents.txt
+          done
+          ! grep -q ' assets/game' contents.txt # no ROM unless GBCAM_ROM is set
+          docker run --rm --platform linux/amd64 -v "$PWD:/w" -w /w pmca-build \
+            /opt/android-sdk/build-tools/25.0.2/apksigner verify "$apk"
+      # Signed with a throwaway key: installing it over another build fails
+      # with error 100.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gbcam-debug-apk
+          path: gbcam/app/build/outputs/apk/app-debug.apk
+          if-no-files-found: error

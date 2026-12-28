@@ -34,6 +34,7 @@
 #include "gb/rckeys.h"
 #include "gb/pcm.h"
 #include "gb/mem.h"
+#include "gb/rtc.h"
 
 extern void rtc_save(void);
 
@@ -68,6 +69,7 @@ static pthread_mutex_t frame_lock = PTHREAD_MUTEX_INITIALIZER;
  * display refresh without any sleep/spin. Falls back to Java copyFrame
  * when no window is set. */
 static ANativeWindow *win = NULL;
+static int win_presented = 0; /* last present reached the window (emu thread only) */
 static pthread_mutex_t win_lock = PTHREAD_MUTEX_INITIALIZER;
 static void *win_cleared_ptrs[8];
 static int win_cleared_next = 0;
@@ -165,15 +167,20 @@ void vid_end(void)
         return;
 
     pthread_mutex_lock(&win_lock);
+    win_presented = 0;
     if (win) {
         ANativeWindow_Buffer buffer;
         if (ANativeWindow_lock(win, &buffer, 0) == 0) {
             render_to_buffer(&buffer);
             ANativeWindow_unlockAndPost(win);
+            win_presented = 1;
         }
     }
     pthread_mutex_unlock(&win_lock);
 }
+
+/* emu_run() sleeps between frames only when this returns 0. */
+int vid_paced(void) { return win_presented; }
 
 /* ---------------- input: pad bitmask from Java ---------------- */
 /* bit: 1=UP 2=DOWN 4=LEFT 8=RIGHT 16=A 32=B 64=SELECT 128=START */
@@ -229,11 +236,10 @@ void kb_poll(void) {}
 
 /* ---------------- sound: gnuboy pcm (unsigned 8-bit) -> Java AudioTrack ----------------
  * gnuboy mixes into pcm.buf as unsigned 8-bit samples (mono when
- * pcm.stereo=0). When a Java AudioOutput is registered we convert each
- * chunk to 16-bit and hand it to AudioTrack.write() (called back via JNI
- * on this emu thread), and return 1 so emu_run relies on the audio
- * device for pacing instead of sys_sleep. Without an AudioOutput we
- * keep the old silent behaviour: return 0 and emu_run sleeps to ~60fps. */
+ * pcm.stereo=0). When a Java AudioOutput is registered, pcm_submit()
+ * converts each chunk to 16-bit and puts it into the ring buffer below.
+ * Without an AudioOutput the samples are discarded. Audio never paces the
+ * emulation; see pace() in gb/emu.c. */
 struct pcm pcm;
 static byte pcm_buf[4096];
 
@@ -249,7 +255,7 @@ static int audio_write_errors = 0;
 /* Ring buffer between emu thread (pcm_submit) and the Java audio writer
  * thread (pullAudio -> AudioTrack.write). Blocking AudioTrack writes on
  * the emu thread cost ~100ms/frame on this camera, so the emu thread
- * only copies into the ring (dropping overflow) and sleep-paces itself;
+ * only copies into the ring (dropping overflow);
  * the writer thread absorbs AudioTrack blocking. */
 #define RING_SAMPLES 16384
 static jshort ring_buf[RING_SAMPLES];
@@ -278,7 +284,7 @@ int pcm_submit(void)
 {
     /* Emu thread: copy into ring buffer only (never block on AudioTrack).
      * Overflow samples are dropped (audio glitch) instead of stalling
-     * emulation. Always return 0 so emu_run sleep-paces to framelen. */
+     * emulation. The return value is unused. */
     int n = pcm.pos;
     pcm.pos = 0;
     if (!audio_ready || n <= 0)
@@ -390,12 +396,33 @@ JNIEXPORT void JNICALL Java_com_pengin_gbcam_Native_setAudioOutput(JNIEnv *env, 
 
 static void setupCore(const char *dir)
 {
+    static int core_setup = 0;
+
+    /* Rearm the audio ring for every session: the previous one left
+     * audio_stop_pull set, which would make pullAudio() return at once. */
+    pthread_mutex_lock(&ring_lock);
+    ring_head = ring_tail = ring_count = 0;
+    audio_stop_pull = 0;
+    pthread_mutex_unlock(&ring_lock);
+
+    if (core_setup) {
+        /* rc variables and key binds are process-wide; only the backends
+         * need another init. */
+        vid_init();
+        pcm_init();
+        return;
+    }
+    core_setup = 1;
+
     savedir_static = strdup(dir);
     rcpath_static = strdup(dir);
 
     vid_preinit();
     init_exports();
     sys_initpath("gbcam");
+    /* Zero cartridge/work RAM on load: malloc may hand back the previous
+     * ROM's freed save RAM. */
+    rc_command("set memfill 0");
 
     static char *binds[] = {
         "bind up +up", "bind down +down", "bind left +left", "bind right +right",
@@ -414,7 +441,10 @@ JNIEXPORT jint JNICALL Java_com_pengin_gbcam_Native_init(JNIEnv *env, jclass cls
                                                          jstring romPath, jstring saveDir)
 {
     (void)cls;
-    if (initialized) return 0;
+    if (initialized) {
+        snprintf(last_error, sizeof(last_error), "previous ROM is still loaded");
+        return -4;
+    }
 
     const char *rom = (*env)->GetStringUTFChars(env, romPath, NULL);
     const char *dir = (*env)->GetStringUTFChars(env, saveDir, NULL);
@@ -463,19 +493,31 @@ JNIEXPORT jint JNICALL Java_com_pengin_gbcam_Native_init(JNIEnv *env, jclass cls
  * This is the primary path: Java reads the ROM (SD or APK asset) and
  * passes the bytes in. */
 JNIEXPORT jint JNICALL Java_com_pengin_gbcam_Native_initBytes(JNIEnv *env, jclass cls,
-                                                              jbyteArray romData, jstring saveDir)
+                                                              jbyteArray romData, jstring saveDir,
+                                                              jstring saveName)
 {
     (void)cls;
-    if (initialized) return 0;
+    if (initialized) {
+        snprintf(last_error, sizeof(last_error), "previous ROM is still loaded");
+        return -4;
+    }
     if (!romData) {
         snprintf(last_error, sizeof(last_error), "romData is null");
         return -1;
     }
     const char *dir = (*env)->GetStringUTFChars(env, saveDir, NULL);
     if (!dir) return -1;
+    const char *name = (*env)->GetStringUTFChars(env, saveName, NULL);
+    if (!name) {
+        (*env)->ReleaseStringUTFChars(env, saveDir, dir);
+        return -1;
+    }
 
     setupCore(dir);
+    /* loader_init() names the save files <savedir>/<savename>.sav and .rtc */
+    rc_setvar("savename", 1, (char **)&name);
     (*env)->ReleaseStringUTFChars(env, saveDir, dir);
+    (*env)->ReleaseStringUTFChars(env, saveName, name);
 
     int len = (*env)->GetArrayLength(env, romData);
     if (len < 0x150) {
@@ -492,13 +534,8 @@ JNIEXPORT jint JNICALL Java_com_pengin_gbcam_Native_initBytes(JNIEnv *env, jclas
              "mem rom len=%d cgb=%02x type=%02x romsz=%02x ramsz=%02x",
              len, buf[0x143], buf[0x147], buf[0x148], buf[0x149]);
 
-    pthread_mutex_lock(&ring_lock);
-    ring_head = ring_tail = ring_count = 0;
-    audio_stop_pull = 0;
-    pthread_mutex_unlock(&ring_lock);
-
     loader_set_memory_rom(buf, len);
-    int rc = loader_init("game.gbc");
+    int rc = loader_init(strdup("game.gbc")); /* freed by loader_unload */
     if (rc) {
         char detail[1024];
         snprintf(detail, sizeof(detail), "%s loader=%s",
@@ -510,6 +547,19 @@ JNIEXPORT jint JNICALL Java_com_pengin_gbcam_Native_initBytes(JNIEnv *env, jclas
     emu_reset();
     initialized = 1;
     return 0;
+}
+
+/* Unload the current ROM so that the next initBytes() can load another one.
+ * Call only after run() has returned for good. */
+JNIEXPORT void JNICALL Java_com_pengin_gbcam_Native_close(JNIEnv *env, jclass cls)
+{
+    (void)env; (void)cls;
+    initialized = 0;
+    loader_unload();
+    ram.loaded = 0;
+    memset(&rtc, 0, sizeof(rtc));
+    pad_mask = 0;
+    pad_posted = 0; /* emu_reset() clears hw.pad as well */
 }
 
 /* Battery RAM as bytes (for Java-side save/restore via SD card). */
@@ -631,8 +681,15 @@ JNIEXPORT void JNICALL Java_com_pengin_gbcam_Native_run(JNIEnv *env, jclass cls)
     (void)cls;
     if (!initialized) return;
     emu_env = env; /* emu thread env, used by pcm_submit callbacks */
-    emu_pause(0);
+    /* Does not clear the pause flag: a pauseEmu() that arrived just before
+     * this call must still take effect. See resumeEmu(). */
     emu_run(); /* returns when paused */
+}
+
+JNIEXPORT void JNICALL Java_com_pengin_gbcam_Native_resumeEmu(JNIEnv *env, jclass cls)
+{
+    (void)env; (void)cls;
+    emu_pause(0);
 }
 
 JNIEXPORT void JNICALL Java_com_pengin_gbcam_Native_pauseEmu(JNIEnv *env, jclass cls)

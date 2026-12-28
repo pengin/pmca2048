@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main, staging]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rom:
+    name: 2048-gb
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: rom/2048-gb
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install RGBDS
+        env:
+          VERSION: 1.0.4
+          SHA256: 3e19e50ea602e316be709160acaf0a708b1fa6d32d219ec541f244442895dbb7
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o rgbds.tar.xz "https://github.com/gbdev/rgbds/releases/download/v$VERSION/rgbds-linux-x86_64.tar.xz"
+          echo "$SHA256  rgbds.tar.xz" | sha256sum -c -
+          mkdir rgbds && tar xf rgbds.tar.xz -C rgbds
+          echo "$RUNNER_TEMP/rgbds" >> "$GITHUB_PATH"
+      - name: Committed graphics match make_gfx.py
+        run: |
+          python3 gfx/make_gfx.py
+          git diff --exit-code -- gfx
+      - run: make
+      - name: Play the game in PyBoy
+        run: |
+          pip install pyboy==2.9.1
+          python3 tests/test_game.py 2048.gb
+      - uses: actions/upload-artifact@v7
+        with:
+          name: 2048-gb
+          path: rom/2048-gb/2048.gb
+          if-no-files-found: error
+
+  core:
+    name: GBCam core
+    needs: rom
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: 2048-gb
+          path: rom-artifact
+      - run: gbcam/tests/host/run.sh "$PWD/rom-artifact/2048.gb"
+      - name: Same with AddressSanitizer
+        run: SANITIZE=1 gbcam/tests/host/run.sh "$PWD/rom-artifact/2048.gb"

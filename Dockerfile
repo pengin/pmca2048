@@ -1,6 +1,7 @@
 # Build environment for PMCA apps on the ILCE-7R (Android 2.3.7 / API 10).
-# Docker on macOS runs this as linux/amd64, which is fine for the old SDK tools.
-FROM eclipse-temurin:8-jdk-jammy
+# The SDK build-tools and the NDK are x86_64 binaries, so pin linux/amd64: on Apple
+# Silicon, Docker would otherwise pick the arm64 variant of the base image.
+FROM --platform=linux/amd64 eclipse-temurin:8-jdk-jammy
 
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \

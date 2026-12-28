@@ -61,11 +61,13 @@ Sony ILCE-7R（Android 2.3.7 / API 10）上で Game Boy / Game Boy Color の ROM
   描画はJava経由ではなくネイティブ側の `ANativeWindow` 直接描画（2.0〜）で、
   `copyFrame()` によるBitmap経路はフォールバックとして残る。
   FPSと区間計測（core/snd/pcm/slp）は1秒窓で集計し、画面表示と
-  SDの `GBCAM/LOG.TXT` へ1秒1行で保存する。
+  SDの `GBCAM/LOG.TXT` へ1秒1行で保存する（書き込みは別スレッド。512KiBに達すると
+  `LOG.TXT.OLD` に移して書き直す）。
 - **エミュレーションスレッド**: `Native.run()` がブロック実行し、
   ポーズ時は戻って Java 側で待機、再開で再入する。ポーズ時は
   「run() が戻った」ことを確認してからセーブ書き出し（競合回避）。
-  フレームペーシングは無い（上限なし）。表示は隔フレームを提示し、
+  ウィンドウへ描画中は、バッファ取得のブロックだけで速度が決まる（独自の待ちは無い）。
+  描画できないとき（Bitmap経路）だけ、時刻を基準にsleepで約60fpsに合わせる。表示は隔フレームを提示し、
   emu側は約60fpsで回る（表示側の実効は約30Hz）。
 - **音声**: emuスレッドは `pcm_submit()` でリングバッファへコピーするだけで
   ブロックしない。専用の音声ライタースレッドがリングから取り出して
@@ -83,13 +85,15 @@ Sony ILCE-7R（Android 2.3.7 / API 10）上で Game Boy / Game Boy Color の ROM
 そのため現行方式は **全て Java で読み、バイト列でネイティブへ渡す**:
 
 ```
-ROM選択 → Javaで読む（SD優先 → APK assets/game.gbc フォールバック）
+ROM選択 → Javaで読む（SD のファイル、または APK assets/game.gbc）
        → byte[] → Native.initBytes()
        → Cで malloc コピー → loader_set_memory_rom()
        → loader_init("game.gbc") → emu_reset() → emu_run()
 ```
 
 - `gb/loader.c` にメモリROM経路を追加（`rom_load` の冒頭分岐のみ変更）。
+- 同梱ROMは一覧の先頭に「[同梱ROM]」として出す。SD から読めないときは
+  エラーを表示し、同梱ROMへ自動では切り替えない（別のゲームが始まるため）。
 - APK同梱ROMは任意（`GBCAM_ROM=/path/to/file.gbc ./build-gbcam.sh`）。
   ROM実体・assets・`.so`・APKは `.gitignore` 済みでリポジトリには入れない。
 - SD ROM探索（`MainActivity.collect`）は「そのディレクトリのファイルを
@@ -99,12 +103,18 @@ ROM選択 → Javaで読む（SD優先 → APK assets/game.gbc フォールバ�
 ## 5. セーブデータ
 
 - 電池RAM: ネイティブの `getSaveData()` / `setSaveData()`（`ram.sbank` の
-  コピー）で Java と受け渡し、Java が SD の `GBCAM/saves/game.sav` へ書く／読む。
+  コピー）で Java と受け渡し、Java が SD の `GBCAM/saves/<セーブ名>.sav` へ書く／読む。
   ネイティブのファイルセーブ（`.sav`）も内部savesへ並行して書かれる。
-- RTC: 内部savesの `game.rtc`（小さいテキスト）をネイティブが読み書きし、
-  Java が SD の `GBCAM/saves/game.rtc` と同期する。
+- RTC: 内部savesの `<セーブ名>.rtc`（小さいテキスト）をネイティブが読み書きし、
+  Java が SD の `GBCAM/saves/<セーブ名>.rtc` と同期する。
 - アプリ削除→再インストールのたびに内部データは消えるため、
   SD側 `GBCAM/saves/` を正として同期する設計。
+- セーブ名は ROM ごとに分ける。SD の ROM は拡張子込みのファイル名
+  （`2048.gb` → `2048.gb.sav`）、APK 同梱 ROM は `bundled-<ヘッダのタイトル>`。
+  別フォルダにある同名の ROM は、同じセーブを使う。
+- 書き込み中に電源が切れても壊れないように、`.TMP` に書き終えてから置き換える。
+- 以前の版は全 ROM が `game.sav`／`game.rtc` を共用していた。どの ROM のものか
+  判別できないため自動では引き継がない。使うときは、PC で上の名前に変更する。
 
 ## 6. 入力マッピング（仮配置・調整前提）
 
@@ -150,13 +160,16 @@ ROM選択 → Javaで読む（SD優先 → APK assets/game.gbc フォールバ�
 # 2) APK（pmca-build Docker: Gradle 2.14.1 / AGP 2.2.3 / SDK10）
 GBCAM_ROM=/path/to/game.gbc ./build-gbcam.sh
 
-# 3) 実機へ入れる前に旧GBCamをカメラ側で削除する
-#    （Sonyインストーラは上書きを受け付けずエラー100になる）
+# 3) 署名の鍵が前回と違うときは、旧GBCamをカメラ側で削除する
+#    （同じパッケージで鍵が違うと、上書きできずエラー100になる。
+#      鍵はリポジトリ直下の .android/ に残り、2回目からも同じものを使う）
 # 4) カメラを MTP 接続してインストール
-./pmca-console install --apk GBCam/app/build/outputs/apk/app-debug.apk
+pmca-console install --apk app/build/outputs/apk/app-debug.apk
 # 5) USBを抜き、電源オフ→オンしてGBCamを起動
 ```
 
+- コアのテストは実機なしで `tests/host/run.sh /path/to/2048.gb` で動かせる（Linux、gcc と JDK が必要）。
+  ROM の切り替え、セーブの分離、一時停止、速度を確認する。GitHub Actions でも同じものを実行する。
 - ネイティブソースは `src/main/jni` ではなく `native/` に置く
   （AGP 2.2 の自動NDK検出を避け、`ndk-build` を自前制御するため）。
 - `Application.mk`: `APP_ABI=armeabi-v7a armeabi`、`APP_PLATFORM=android-10`。
@@ -170,8 +183,8 @@ GBCAM_ROM=/path/to/game.gbc ./build-gbcam.sh
 
 | 問題 | 回避策・状態 |
 | --- | --- |
-| 上書きインストール不可（エラー100） | 更新時は旧アプリを削除してから入れる |
-| SD上のROMを Java/native 双方で開けない（ENOENT） | Javaで読んでメモリ渡し＋assetsフォールバック。根本原因（NTFSコピー由来かカメラ側メディア管理か）は未調査 |
+| 署名の鍵が変わると上書きインストール不可（エラー100） | `.android/` の鍵を使い続ける。鍵が変わったときは旧アプリを削除してから入れる |
+| SD上のROMを Java/native 双方で開けない（ENOENT） | Javaで読んでメモリ渡し。読めないときは一覧の「[同梱ROM]」を使う。根本原因（NTFSコピー由来かカメラ側メディア管理か）は未調査 |
 | 内部ストレージへ2MiBコピーで ENOSPC | ROMはファイルコピーせずメモリ渡し。セーブは Java 経由SD同期 |
 | 音声が出ない | 一時断念（§7）。データ経路は動作するが発音せず、Sony専用APIも本機に無い |
 | フレームレートが低い（初期） | 解決。emu側60fpsを実機確認（表示は30Hzサンプリング）。内訳は§10参照 |

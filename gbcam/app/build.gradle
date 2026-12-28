@@ -25,6 +25,9 @@ android {
 }
 
 dependencies {
-    compile 'com.github.ma1co.OpenMemories-Framework:framework:-SNAPSHOT'
-    provided 'com.github.ma1co.OpenMemories-Framework:stubs:-SNAPSHOT'
+    // Pinned to upstream commit f8df3504 (2018-05-29) for reproducible builds.
+    // Keep the 7-digit form: JitPack serves an existing build for it, while the
+    // longer hashes of the same commit fail to build there.
+    compile 'com.github.ma1co.OpenMemories-Framework:framework:f8df350'
+    provided 'com.github.ma1co.OpenMemories-Framework:stubs:f8df350'
 }
